@@ -347,7 +347,7 @@ class DockPanel : public QWidget {
   void updateLayout();
 
   // Updates width, height, items's size and position given the mouse position.
-  void updateLayout(int x, int y);
+  void updateLayout(int x, int y, bool targetOnly = false);
 
   // Checks if the mouse has actually entered the dock panel's visibility area.
   bool checkMouseEnter(int x, int y);
@@ -376,7 +376,9 @@ class DockPanel : public QWidget {
 
   // Drawing logic for each dock style.
   void drawGlass3D(QPainter& painter);
-  void draw2D(QPainter& painter);  // for 2D styles.
+  void draw2D(QPainter& painter);
+  void updateGlassBlur(const QRect& bounds);
+  QRect glassBlurBounds_;  // for 2D styles.
 
   void drawTooltip(QPainter& painter);
 

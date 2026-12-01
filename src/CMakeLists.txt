@@ -19,7 +19,9 @@ if (Qt6_VERSION VERSION_GREATER_EQUAL 6.9.0)
   set(QT_NO_PRIVATE_MODULE_WARNING ON)
   find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
-find_package(Wayland 1.22 REQUIRED COMPONENTS Client)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(WaylandClient REQUIRED IMPORTED_TARGET wayland-client>=1.22)
+find_package(KF6WindowSystem REQUIRED)
 find_package(LayerShellQt 6.0 REQUIRED)
 
 set(SRCS
@@ -140,7 +142,7 @@ set(SRCS
     view/wifi_connection_dialog.ui)
 add_library(crystal-dock_lib STATIC ${SRCS})
 
-set(LIBS Qt6::DBus Qt6::GuiPrivate Qt6::Widgets Wayland::Client LayerShellQt::Interface)
+set(LIBS Qt6::DBus Qt6::GuiPrivate Qt6::Widgets PkgConfig::WaylandClient LayerShellQt::Interface KF6::WindowSystem)
 target_link_libraries(crystal-dock_lib ${LIBS})
 
 add_executable(crystal-dock main.cc)

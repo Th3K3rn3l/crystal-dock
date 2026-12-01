@@ -120,21 +120,16 @@ class DockItem {
     endSize_ = size_;
   }
 
-  void startAnimation(int numSteps) {
+  void startAnimation() {
     left_ = startLeft_;
     top_ = startTop_;
     size_ = startSize_;
-    currentStep_ = 0;
-    numSteps_ = numSteps;
   }
 
-  void nextAnimationStep() {
-    ++currentStep_;
-    if (currentStep_ <= numSteps_) {
-      left_ = startLeft_ + (endLeft_ - startLeft_) * currentStep_ / numSteps_;
-      top_ = startTop_ + (endTop_ - startTop_) * currentStep_ / numSteps_;
-      size_ = startSize_ + (endSize_ - startSize_) * currentStep_ / numSteps_;
-    }
+  void interpolateAnimation(double progress) {
+    left_ = qRound(startLeft_ + (endLeft_ - startLeft_) * progress);
+    top_ = qRound(startTop_ + (endTop_ - startTop_) * progress);
+    size_ = qRound(startSize_ + (endSize_ - startSize_) * progress);
   }
 
   // Gets max width, i.e. the width when the item is max zoomed.
@@ -190,8 +185,6 @@ class DockItem {
   int endLeft_;
   int endTop_;
   int endSize_;
-  int currentStep_;
-  int numSteps_;
 
  private:
   friend class DockPanel;

@@ -41,14 +41,12 @@ class IconBasedDockItem : public DockItem {
 
   int getWidthForSize(int size) const override {
     const auto& icon = getIcon(size);
-    return !icon.isNull()
-        ? qRound(icon.width() / icon.devicePixelRatio()) : size;
+    return !icon.isNull() ? icon.width() : size;
   }
 
   int getHeightForSize(int size) const override {
     const auto& icon = getIcon(size);
-    return !icon.isNull()
-        ? qRound(icon.height() / icon.devicePixelRatio()) : size;
+    return !icon.isNull() ? icon.height() : size;
   }
 
   void draw(QPainter* painter) const override;

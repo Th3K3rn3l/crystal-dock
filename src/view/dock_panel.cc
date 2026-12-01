@@ -44,7 +44,10 @@
 #include <QStringList>
 #include <QVariant>
 
+#include <KWindowEffects>
 #include <LayerShellQt/Window>
+#include <QPainterPath>
+#include <QRegion>
 
 #include "add_panel_dialog.h"
 #include "application_menu.h"
@@ -67,7 +70,7 @@ namespace ranges = std::ranges;
 
 namespace crystaldock {
 
-/*static*/ constexpr char DockPanel::kVersion[] = "2.17 alpha";
+/*static*/ constexpr char DockPanel::kVersion[] = "2.16";
 
 DockPanel::DockPanel(MultiDockView* parent, MultiDockModel* model, int dockId)
     : QWidget(),
@@ -210,16 +213,25 @@ void DockPanel::changeScreen(int screen) {
 }
 
 void DockPanel::updateAnimation() {
-  for (const auto& item : items_) {
-    item->nextAnimationStep();
+  const bool tracking = !isLeaving_ && isBottom() && isFlat2D() && isFloating() && itemCount() > 0;
+  if (tracking) {
+    updateLayout(mouseX_, mouseY_, true);
   }
-  ++currentAnimationStep_;
+  const double t = static_cast<double>(++currentAnimationStep_) / numAnimationSteps_;
+  const double progress = isLeaving_ && isBottom() && isFlat2D() && isFloating()
+      ? 1.0 - (1.0 - t) * (1.0 - t) : t;
+  for (const auto& item : items_) {
+    item->interpolateAnimation(progress);
+  }
+  if (tracking) {
+    updateActiveItem(mouseX_, mouseY_);
+  }
   backgroundWidth_ = startBackgroundWidth_
       + (endBackgroundWidth_ - startBackgroundWidth_)
-          * currentAnimationStep_ / numAnimationSteps_;
+          * progress;
   backgroundHeight_ = startBackgroundHeight_
       + (endBackgroundHeight_ - startBackgroundHeight_)
-          * currentAnimationStep_ / numAnimationSteps_;
+          * progress;
   if (currentAnimationStep_ == numAnimationSteps_) {
     animationTimer_->stop();
     isAnimationActive_ = false;
@@ -592,6 +604,10 @@ void DockPanel::paintEvent(QPaintEvent* e) {
     return;
   }
 
+  if (!isBottom() || !isFlat2D() || !isFloating() || visibility_ != PanelVisibility::AlwaysVisible) {
+    updateGlassBlur(QRect());
+  }
+
   QPainter painter(this);
 
   if (is3D()) {
@@ -629,9 +645,7 @@ void DockPanel::drawGlass3D(QPainter& painter) {
   }
 
   if (isBottom()) {
-    const qreal dpr = devicePixelRatioF();
-    QImage mainImage(width() * dpr, height() * dpr, QImage::Format_ARGB32);
-    mainImage.setDevicePixelRatio(dpr);
+    QImage mainImage(width(), height(), QImage::Format_ARGB32);
     mainImage.fill(0);
     QPainter mainPainter(&mainImage);
     // Draw the items from the end to avoid zoomed items getting clipped by
@@ -643,10 +657,7 @@ void DockPanel::drawGlass3D(QPainter& painter) {
 
     int y = height() - itemSpacing_ - k3DPanelThickness;
     if (isFloating()) { y -= floatingMargin_; }
-    const int copyY = qRound((y - itemSpacing_ + 2) * dpr);
-    const int copyH = qRound((itemSpacing_ - 2) * dpr);
-    QImage toMirrorImage = mainImage.copy(0, copyY, mainImage.width(), copyH);
-    toMirrorImage.setDevicePixelRatio(dpr);
+    QImage toMirrorImage = mainImage.copy(0, y - itemSpacing_ + 2, width(), itemSpacing_ - 2);
     QImage mirrorImage = toMirrorImage.flipped(Qt::Vertical);
     painter.setOpacity(0.3);
     painter.drawImage(0, y, mirrorImage);
@@ -678,9 +689,26 @@ void DockPanel::draw2D(QPainter& painter) {
         : isFlat2D()
             ? backgroundHeight_ / 4
             : 0;
-    fillRoundedRect(
-        (maxWidth_ - backgroundWidth_) / 2, y, backgroundWidth_ - 1, backgroundHeight_ - 1,
-         r, showBorder, borderColor, bgColor, &painter);
+    QRect bounds((maxWidth_ - backgroundWidth_) / 2, y, backgroundWidth_ - 1, backgroundHeight_ - 1);
+    const bool frostedGlass = isBottom() && isFlat2D() && isFloating()
+        && visibility_ == PanelVisibility::AlwaysVisible;
+    if (frostedGlass && itemCount() > 0) {
+      constexpr int edgePadding = 8;
+      const auto& last = items_[itemCount() - 1];
+      bounds.setLeft(items_[0]->left_ - edgePadding);
+      bounds.setRight(last->left_ + last->getWidth() + edgePadding - 1);
+    }
+    fillRoundedRect(bounds.x(), bounds.y(), bounds.width(), bounds.height(),
+                    r, showBorder, borderColor, bgColor, &painter);
+    if (frostedGlass) {
+      updateGlassBlur(bounds);
+      painter.save();
+      painter.setRenderHint(QPainter::Antialiasing);
+      painter.setPen(QColor(255, 255, 255, 62));
+      painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(QRectF(bounds).adjusted(.5, .5, -.5, -.5), r, r);
+      painter.restore();
+    }
   } else {  // Vertical
     const int x =  isLeft()
         ? isFloating() ? floatingMargin_ : 0
@@ -701,6 +729,30 @@ void DockPanel::draw2D(QPainter& painter) {
   for (int i = itemCount() - 1; i >= 0; --i) {
     items_[i]->draw(&painter);
   }
+}
+
+void DockPanel::updateGlassBlur(const QRect& bounds) {
+  if (bounds == glassBlurBounds_ || !windowHandle()) {
+    return;
+  }
+  glassBlurBounds_ = bounds;
+  if (bounds.isEmpty()) {
+    KWindowEffects::enableBlurBehind(windowHandle(), false);
+    return;
+  }
+  const int radius = bounds.height() / 4;
+  constexpr int rimWidth = 3;
+
+  QPainterPath outline;
+  outline.addRoundedRect(QRectF(bounds), radius, radius);
+  QPainterPath clearCenter;
+  clearCenter.addRoundedRect(QRectF(bounds).adjusted(rimWidth, rimWidth, -rimWidth, -rimWidth),
+                             radius - rimWidth, radius - rimWidth);
+
+  const QRegion outerRegion(outline.toFillPolygon().toPolygon());
+  const QRegion centerRegion(clearCenter.toFillPolygon().toPolygon());
+  const QRegion rim = outerRegion.subtracted(centerRegion);
+  KWindowEffects::enableBlurBehind(windowHandle(), !rim.isEmpty(), rim);
 }
 
 void DockPanel::drawTooltip(QPainter& painter) {
@@ -740,6 +792,8 @@ void DockPanel::mouseMoveEvent(QMouseEvent* e) {
   }
 
   if (isAnimationActive_) {
+    mouseX_ = x;
+    mouseY_ = y;
     return;
   }
 
@@ -874,6 +928,17 @@ bool DockPanel::isEmpty() {
 }
 
 void DockPanel::mousePressEvent(QMouseEvent* e) {
+  if (isAnimationActive_ && isBottom() && isFlat2D() && isFloating()) {
+    for (const auto& item : items_) {
+      const QRect rect(item->left_, item->top_, item->getWidth(), item->getHeight());
+      if (rect.contains(e->position().toPoint())) {
+        item->maybeResetActiveWindow(e);
+        item->mousePressEvent(e);
+        return;
+      }
+    }
+    return;
+  }
   if (isAnimationActive_) {
     return;
   }
@@ -895,7 +960,13 @@ void DockPanel::wheelEvent(QWheelEvent* e) {
 }
 
 void DockPanel::enterEvent (QEnterEvent* e) {
-  if (isMinimized_) {
+  if (isLeaving_ && isBottom() && isFlat2D() && isFloating() && itemCount() > 0) {
+    animationTimer_->stop();
+    isLeaving_ = false;
+    isAnimationActive_ = false;
+    isEntering_ = true;
+    updateLayout(qRound(e->position().x()), qRound(e->position().y()));
+  } else if (isMinimized_) {
     isEntering_ = true;
   }
 }
@@ -1600,7 +1671,7 @@ void DockPanel::updateLayout() {
       item->endSize_ = item->size_;
       item->endLeft_ = item->left_;
       item->endTop_ = item->top_;
-      item->startAnimation(numAnimationSteps_);
+      item->startAnimation();
     }
 
     endBackgroundWidth_ = minBackgroundWidth_;
@@ -1625,15 +1696,15 @@ void DockPanel::updateLayout() {
   }
 }
 
-void DockPanel::updateLayout(int x, int y) {
+void DockPanel::updateLayout(int x, int y, bool targetOnly) {
   if (isEntering_) {
     for (const auto& item : items_) {
       item->startSize_ = item->size_;
       item->startLeft_ = item->left_;
       item->startTop_ = item->top_;
     }
-    startBackgroundWidth_ = minBackgroundWidth_;
-    startBackgroundHeight_ = minBackgroundHeight_;
+    startBackgroundWidth_ = backgroundWidth_;
+    startBackgroundHeight_ = backgroundHeight_;
   }
 
   int first_update_index = -1;
@@ -1678,42 +1749,58 @@ void DockPanel::updateLayout(int x, int y) {
     }
   }
 
-  if (first_update_index == -1) {
-    if ((isHorizontal() && x < maxWidth_ / 2) || (!isHorizontal() && y < maxHeight_ / 2)) {
-      first_update_index = last_update_index = 0;
-    } else {
-      first_update_index = last_update_index = itemCount() - 1;
+  if (isBottom() && isFlat2D() && isFloating() && itemCount() > 0) {
+    // Keep the magnified row centered as the pointer crosses either end.
+    const auto& last = items_[itemCount() - 1];
+    const int offset = (maxWidth_ - items_[0]->left_ - last->left_ - last->getWidth()) / 2;
+    for (const auto& item : items_) {
+      item->left_ += offset;
+    }
+  } else {
+    if (first_update_index == -1) {
+      if ((isHorizontal() && x < maxWidth_ / 2) || (!isHorizontal() && y < maxHeight_ / 2)) {
+        first_update_index = last_update_index = 0;
+      } else {
+        first_update_index = last_update_index = itemCount() - 1;
+      }
+    }
+
+    for (int i = itemCount() - 1; i >= last_update_index + 1; --i) {
+      if (isHorizontal()) {
+        items_[i]->left_ = (i == itemCount() - 1)
+            ? isBottom() && is3D() ? maxWidth_ - itemSpacing_ - items_[i]->getMinWidth() - margin3D_
+                                   : maxWidth_ - itemSpacing_ - items_[i]->getMinWidth()
+            : items_[i + 1]->left_ - items_[i]->getMinWidth() - itemSpacing_;
+      } else {  // Vertical
+        items_[i]->top_ = (i == itemCount() - 1)
+            ? maxHeight_ - itemSpacing_ - items_[i]->getMinHeight()
+            : items_[i + 1]->top_ - items_[i]->getMinHeight() - itemSpacing_;
+      }
+    }
+    if (first_update_index == 0 && last_update_index < itemCount() - 1) {
+      for (int i = last_update_index; i >= first_update_index; --i) {
+        if (isHorizontal()) {
+          items_[i]->left_ = items_[i + 1]->left_ - items_[i]->getWidth()
+              - itemSpacing_;
+        } else {  // Vertical
+          items_[i]->top_ = items_[i + 1]->top_ - items_[i]->getHeight()
+              - itemSpacing_;
+        }
+      }
     }
   }
 
-  for (int i = itemCount() - 1; i >= last_update_index + 1; --i) {
-    if (isHorizontal()) {
-      items_[i]->left_ = (i == itemCount() - 1)
-          ? isBottom() && is3D() ? maxWidth_ - itemSpacing_ - items_[i]->getMinWidth() - margin3D_
-                                 : maxWidth_ - itemSpacing_ - items_[i]->getMinWidth()
-          : items_[i + 1]->left_ - items_[i]->getMinWidth() - itemSpacing_;
-    } else {  // Vertical
-      items_[i]->top_ = (i == itemCount() - 1)
-          ? maxHeight_ - itemSpacing_ - items_[i]->getMinHeight()
-          : items_[i + 1]->top_ - items_[i]->getMinHeight() - itemSpacing_;
+  if (targetOnly) {
+    for (const auto& item : items_) {
+      item->setAnimationEndAsCurrent();
     }
-  }
-  if (first_update_index == 0 && last_update_index < itemCount() - 1) {
-    for (int i = last_update_index; i >= first_update_index; --i) {
-      if (isHorizontal()) {
-        items_[i]->left_ = items_[i + 1]->left_ - items_[i]->getWidth()
-            - itemSpacing_;
-      } else {  // Vertical
-        items_[i]->top_ = items_[i + 1]->top_ - items_[i]->getHeight()
-            - itemSpacing_;
-      }
-    }
+    return;
   }
 
   if (isEntering_) {
     for (const auto& item : items_) {
       item->setAnimationEndAsCurrent();
-      item->startAnimation(numAnimationSteps_);
+      item->startAnimation();
     }
     if (isHorizontal()) {
       endBackgroundWidth_ = maxWidth_;
@@ -1934,8 +2021,12 @@ void DockPanel::updateActiveItem(int x, int y) {
 
 int DockPanel::parabolic(int x) {
   // Assume x >= 0.
-  if (x > parabolicMaxX_) {
+  if (x >= parabolicMaxX_) {
     return minSize_;
+  } else if (isBottom() && isFlat2D() && isFloating()) {
+    const double t = 1.0 - static_cast<double>(x) / parabolicMaxX_;
+    const double weight = t * t * (3.0 - 2.0 * t);
+    return minSize_ + std::lround((maxSize_ - minSize_) * weight);
   } else {
     return maxSize_ -
         (x * x * (maxSize_ - minSize_)) / (parabolicMaxX_ * parabolicMaxX_);
