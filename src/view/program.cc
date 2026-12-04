@@ -481,15 +481,20 @@ void Program::updateBounceAnimation() {
       bounceProgress_ = 1.0f;
       bouncing_ = false;
       bounceTimer_.stop();
-      return;
+    } else {
+      bounceProgress_ = 0.0f;
+      bouncingUp_ = false;
     }
-
-    // It was bouncing up
-    bounceProgress_ = 0.0f;
-    bouncingUp_ = false;
   }
 
-  parent_->update();
+  // Include the window letter and the 3D reflection along the bounce axis.
+  const int width = getWidth();
+  const int height = getHeight();
+  if (isHorizontal()) {
+    parent_->update(left_ - 2, 0, width + width / 2 + 4, parent_->height());
+  } else {
+    parent_->update(0, top_ - 2, parent_->width(), height + 4);
+  }
 }
 
 float Program::getBounceOffset() const {

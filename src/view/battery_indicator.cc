@@ -18,6 +18,11 @@
 
 #include "battery_indicator.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusObjectPath>
+#include <QDBusReply>
+#include <QDBusServiceWatcher>
 #include <QMessageBox>
 
 #include "dock_panel.h"
@@ -26,32 +31,32 @@
 
 namespace crystaldock {
 
+namespace {
+constexpr auto kService = "org.freedesktop.UPower";
+constexpr auto kRoot = "/org/freedesktop/UPower";
+constexpr auto kDevice = "org.freedesktop.UPower.Device";
+constexpr auto kProperties = "org.freedesktop.DBus.Properties";
+}
+
 BatteryIndicator::BatteryIndicator(DockPanel* parent, MultiDockModel* model,
                                    Qt::Orientation orientation, int minSize, int maxSize)
     : IconBasedDockItem(parent, model, kLabel, orientation, kIcon,
-                        minSize, maxSize),
-    updateTimer_(new QTimer(this)),
-    process_(nullptr) {
+                        minSize, maxSize) {
   createMenu();
 
-  // Sets up update timer.
-  QTimer::singleShot(500, this, [this]() {
-    connect(updateTimer_, &QTimer::timeout, this, &BatteryIndicator::refreshBatteryInfo);
-    updateTimer_->start(kUpdateInterval);
-    batteryDevice_ = getBatteryDevice();
-  });
+  auto bus = QDBusConnection::systemBus();
+  auto* watcher = new QDBusServiceWatcher(kService, bus,
+      QDBusServiceWatcher::WatchForOwnerChange, this);
+  connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &BatteryIndicator::selectBattery);
+  for (const auto* signal : {"DeviceAdded", "DeviceRemoved"}) {
+    bus.connect(kService, kRoot, kService, signal, this, SLOT(selectBattery()));
+  }
+  selectBattery();
 
   connect(&contextMenu_, &QMenu::aboutToHide, this,
           [this]() {
             parent_->setShowingPopup(false);
           });
-}
-
-BatteryIndicator::~BatteryIndicator() {
-  if (process_ && process_->state() != QProcess::NotRunning) {
-    process_->kill();
-    process_->waitForFinished(1000);
-  }
 }
 
 void BatteryIndicator::mousePressEvent(QMouseEvent* e) {
@@ -76,57 +81,51 @@ QString BatteryIndicator::getLabel() const {
               + (isCharging_ ? " (charging)" : "");
 }
 
+void BatteryIndicator::selectBattery() {
+  auto bus = QDBusConnection::systemBus();
+  const auto device = getBatteryDevice();
+  if (device != batteryDevice_) {
+    if (!batteryDevice_.isEmpty()) {
+      bus.disconnect(kService, batteryDevice_, kProperties, "PropertiesChanged", this,
+                     SLOT(propertiesChanged(QString,QVariantMap,QStringList)));
+    }
+    if (!device.isEmpty()) {
+      bus.connect(kService, device, kProperties, "PropertiesChanged", this,
+                  SLOT(propertiesChanged(QString,QVariantMap,QStringList)));
+    }
+  }
+  batteryDevice_ = device;
+  refreshBatteryInfo();
+}
+
+void BatteryIndicator::propertiesChanged(const QString& interface, const QVariantMap& changed,
+                                         const QStringList& invalidated) {
+  if (interface == kDevice && (changed.contains("State") || changed.contains("Percentage")
+      || invalidated.contains("State") || invalidated.contains("Percentage"))) {
+    refreshBatteryInfo();
+  }
+}
+
 void BatteryIndicator::refreshBatteryInfo() {
-  // Prevent concurrent processes
-  if (process_ && process_->state() != QProcess::NotRunning) {
-    return;
+  QVariantMap properties;
+  if (!batteryDevice_.isEmpty()) {
+    auto message = QDBusMessage::createMethodCall(kService, batteryDevice_, kProperties, "GetAll");
+    message << QString(kDevice);
+    QDBusReply<QVariantMap> reply = QDBusConnection::systemBus().call(message, QDBus::Block, 1000);
+    if (!reply.isValid()) { return; }
+    properties = reply.value();
   }
-
-  if (batteryDevice_.isEmpty()) {
-    return;
-  }
-
-  process_ = new QProcess(parent_);
-  connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-          [this](int exitCode, QProcess::ExitStatus exitStatus) {
-            if (exitCode == 0) {
-              bool isCharging = false;
-              int batteryLevel = 0;
-              QRegularExpression chargingRe(R"(state:(\s+)charging)");
-              QRegularExpression percentageRe(R"(percentage:(\s+)(\d+.?\d*)(\s*)%)");
-              for (const QByteArray& line : process_->readAllStandardOutput().split('\n')) {
-                if (chargingRe.match(line).hasMatch()) {
-                  isCharging = true;
-                }
-                auto match = percentageRe.match(line);
-                if (match.hasMatch()) {
-                  batteryLevel = static_cast<int>(std::round(match.captured(2).toFloat()));
-                }
-              }
-              if (isCharging_ != isCharging || batteryLevel_ != batteryLevel) {
-                isCharging_ = isCharging;
-                batteryLevel_ = batteryLevel;
-                updateUi();
-              }
-            }
-            process_->deleteLater();
-            process_ = nullptr;
-          });
-
-  process_->start(kCommand, QStringList() << "-i" << batteryDevice_);
+  batteryLevel_ = qRound(properties.value("Percentage").toDouble());
+  isCharging_ = properties.value("State").toUInt() == 1;
+  updateUi();
 }
 
 QString BatteryIndicator::getBatteryDevice() {
-  QProcess process;
-  process.start(kCommand, QStringList() << "--enumerate");
-  process.waitForFinished(1000 /*msecs*/);
-  for (const QByteArray& device : process.readAllStandardOutput().split('\n')) {
-    if (device.toLower().contains("battery")) {
-      return device;
-    }
+  const auto message = QDBusMessage::createMethodCall(kService, kRoot, kService, "EnumerateDevices");
+  QDBusReply<QList<QDBusObjectPath>> reply = QDBusConnection::systemBus().call(message, QDBus::Block, 1000);
+  for (const auto& device : reply.value()) {
+    if (device.path().contains("battery", Qt::CaseInsensitive)) { return device.path(); }
   }
-  // Returns an empty string instead of null string to specify that
-  // the battery device was not found.
   return QString("");
 }
 
@@ -146,7 +145,7 @@ void BatteryIndicator::updateUi() {
     }
   }
 
-  setIconName(iconName);
+  if (getIconName() != iconName) { setIconName(iconName); }
   parent_->update();
 }
 

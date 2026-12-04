@@ -40,7 +40,7 @@ class VolumeControl : public QObject, public IconBasedDockItem {
  public:
   VolumeControl(DockPanel* parent, MultiDockModel* model, Qt::Orientation orientation,
                int minSize, int maxSize);
-  virtual ~VolumeControl();
+  ~VolumeControl() override;
 
   void draw(QPainter* painter) const override;
   void mousePressEvent(QMouseEvent* e) override;
@@ -59,7 +59,8 @@ class VolumeControl : public QObject, public IconBasedDockItem {
 
  private:
   static constexpr char kCommand[] = "pactl";
-  static constexpr int kUpdateInterval = 1000;
+  void startSubscription();
+  void readVolumeState(bool readMute);
 
   // Creates the context menu.
   void createMenu();
@@ -73,11 +74,11 @@ class VolumeControl : public QObject, public IconBasedDockItem {
   int currentVolume_ = 50;
   bool isMuted_ = false;
 
-  // Update timer.
-  QTimer* updateTimer_;
-
-  // PulseAudio process for monitoring volume.
-  QProcess* volumeProcess_;
+  QProcess subscription_;
+  QTimer reconnectTimer_;
+  QProcess query_;
+  bool readingMute_ = false;
+  bool refreshPending_ = false;
 
   // Left-click volume menu.
   QMenu menu_;

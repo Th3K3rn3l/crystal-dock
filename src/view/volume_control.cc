@@ -34,22 +34,57 @@
 
 namespace crystaldock {
 
-constexpr int VolumeControl::kUpdateInterval;
-
 VolumeControl::VolumeControl(DockPanel* parent, MultiDockModel* model,
                             Qt::Orientation orientation, int minSize, int maxSize)
     : IconBasedDockItem(parent, model, "Volume Control", orientation, "audio-volume",
-                        minSize, maxSize),
-      updateTimer_(new QTimer(this)),
-      volumeProcess_(nullptr) {
+                        minSize, maxSize) {
   createMenu();
 
-  // Set up update timer
-  connect(updateTimer_, &QTimer::timeout, this, &VolumeControl::refreshVolumeInfo);
-  updateTimer_->start(kUpdateInterval);
-
-  // Initial volume info refresh
-  QTimer::singleShot(1000, this, &VolumeControl::refreshVolumeInfo);
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.insert("LC_ALL", "C");
+  subscription_.setProcessEnvironment(env);
+  query_.setProcessEnvironment(env);
+  reconnectTimer_.setSingleShot(true);
+  reconnectTimer_.setInterval(5000);
+  connect(&reconnectTimer_, &QTimer::timeout, this, &VolumeControl::startSubscription);
+  connect(&subscription_, &QProcess::started, this, &VolumeControl::refreshVolumeInfo);
+  connect(&subscription_, &QProcess::readyReadStandardOutput, this, [this] {
+    bool changed = false;
+    while (subscription_.canReadLine()) {
+      const auto line = subscription_.readLine();
+      changed |= line.contains(" on sink #") || line.contains(" on server #");
+    }
+    if (changed) { refreshVolumeInfo(); }
+  });
+  connect(&subscription_, &QProcess::finished, this, [this] { reconnectTimer_.start(); });
+  connect(&subscription_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) { reconnectTimer_.start(); }
+  });
+  connect(&query_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    const QString output = query_.readAllStandardOutput();
+    if (code == 0 && status == QProcess::NormalExit) {
+      if (readingMute_) {
+        const bool muted = output.contains("yes");
+        if (muted != isMuted_) {
+          isMuted_ = muted;
+          updateUi();
+        }
+      } else {
+        static const QRegularExpression percent(R"((\d+)%)");
+        const auto match = percent.match(output);
+        if (match.hasMatch() && currentVolume_ != match.captured(1).toInt()) {
+          currentVolume_ = match.captured(1).toInt();
+          updateUi();
+        }
+      }
+    }
+    if (!readingMute_) {
+      readVolumeState(true);
+    } else if (refreshPending_) {
+      refreshVolumeInfo();
+    }
+  });
+  startSubscription();
 
   connect(&menu_, &QMenu::aboutToHide, this,
           [this]() {
@@ -62,10 +97,17 @@ VolumeControl::VolumeControl(DockPanel* parent, MultiDockModel* model,
 }
 
 VolumeControl::~VolumeControl() {
-  if (volumeProcess_ && volumeProcess_->state() != QProcess::NotRunning) {
-    volumeProcess_->kill();
-    volumeProcess_->waitForFinished(1000);
+  for (auto* process : {&subscription_, &query_}) {
+    process->disconnect(this);
+    if (process->state() != QProcess::NotRunning) {
+      process->kill();
+      process->waitForFinished(1000);
+    }
   }
+}
+
+void VolumeControl::startSubscription() {
+  subscription_.start(kCommand, {"subscribe"});
 }
 
 void VolumeControl::draw(QPainter* painter) const {
@@ -162,48 +204,17 @@ QString VolumeControl::getLabel() const {
 }
 
 void VolumeControl::refreshVolumeInfo() {
-  // Prevent concurrent processes
-  if (volumeProcess_ && volumeProcess_->state() != QProcess::NotRunning) {
+  if (query_.state() != QProcess::NotRunning) {
+    refreshPending_ = true;
     return;
   }
+  refreshPending_ = false;
+  readVolumeState(false);
+}
 
-  // Get volume level
-  volumeProcess_ = new QProcess(parent_);
-  connect(volumeProcess_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-          [this](int exitCode, QProcess::ExitStatus exitStatus) {
-            if (exitCode == 0) {
-              const QString output = volumeProcess_->readAllStandardOutput();
-              QRegularExpression volumeRegex(R"((\d+)%)");
-              QRegularExpressionMatch match = volumeRegex.match(output);
-              if (match.hasMatch()) {
-                const int newVolume = match.captured(1).toInt();
-                if (newVolume != currentVolume_) {
-                  currentVolume_ = newVolume;
-                  updateUi();
-                }
-              }
-            }
-            volumeProcess_->deleteLater();
-            volumeProcess_ = nullptr;
-
-            // Check mute status
-            QProcess* muteProcess = new QProcess(parent_);
-            connect(muteProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                    [this, muteProcess](int exitCode, QProcess::ExitStatus exitStatus) {
-                      if (exitCode == 0) {
-                        const QString output = muteProcess->readAllStandardOutput().trimmed();
-                        const bool newMuted = (output.toLower().contains("yes"));
-                        if (newMuted != isMuted_) {
-                          isMuted_ = newMuted;
-                          updateUi();
-                        }
-                      }
-                      muteProcess->deleteLater();
-                    });
-            muteProcess->start(kCommand, QStringList() << "get-sink-mute" << "@DEFAULT_SINK@");
-          });
-
-  volumeProcess_->start(kCommand, QStringList() << "get-sink-volume" << "@DEFAULT_SINK@");
+void VolumeControl::readVolumeState(bool readMute) {
+  readingMute_ = readMute;
+  query_.start(kCommand, {readMute ? "get-sink-mute" : "get-sink-volume", "@DEFAULT_SINK@"});
 }
 
 void VolumeControl::setVolume(int volume) {

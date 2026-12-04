@@ -43,9 +43,7 @@ Clock::Clock(DockPanel* parent, MultiDockModel* model,
   createMenu();
   loadConfig();
 
-  QTimer* timer = new QTimer(this);
-  connect(timer, SIGNAL(timeout()), this, SLOT(updateTime()));
-  timer->start(1000);  // update the time every second.
+  updateTime();
 
   connect(&menu_, &QMenu::aboutToHide, this,
           [this]() {
@@ -93,6 +91,9 @@ QString Clock::getLabel() const {
 }
 
 void Clock::updateTime() {
+  const auto now = QTime::currentTime();
+  const int untilNextMinute = (60 - now.second()) * 1000 - now.msec();
+  QTimer::singleShot(untilNextMinute, Qt::PreciseTimer, this, &Clock::updateTime);
   parent_->update();
 }
 

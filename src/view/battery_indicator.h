@@ -22,8 +22,7 @@
 #include "icon_based_dock_item.h"
 
 #include <QMouseEvent>
-#include <QProcess>
-#include <QTimer>
+#include <QVariantMap>
 
 namespace crystaldock {
 
@@ -34,7 +33,7 @@ class BatteryIndicator : public QObject, public IconBasedDockItem {
  public:
   BatteryIndicator(DockPanel* parent, MultiDockModel* model, Qt::Orientation orientation,
                    int minSize, int maxSize);
-  virtual ~BatteryIndicator();
+  ~BatteryIndicator() override = default;
 
   void mousePressEvent(QMouseEvent* e) override;
   QString getLabel() const override;
@@ -43,13 +42,15 @@ class BatteryIndicator : public QObject, public IconBasedDockItem {
   static QString getBatteryDevice();
 
  public slots:
-  void refreshBatteryInfo();
+  void selectBattery();
+  void propertiesChanged(const QString& interface, const QVariantMap& changed,
+                         const QStringList& invalidated);
 
  private:
   static constexpr char kCommand[] = "upower";
   static constexpr char kLabel[] = "Battery Indicator";
   static constexpr char kIcon[] = "battery";
-  static constexpr int kUpdateInterval = 1000;  // 1 second.
+  void refreshBatteryInfo();
 
   // Creates the context menu.
   void createMenu();
@@ -59,12 +60,6 @@ class BatteryIndicator : public QObject, public IconBasedDockItem {
   QString batteryDevice_;
   int batteryLevel_ = 0;  // in percentage.
   bool isCharging_ = false;
-
-  // Update timer.
-  QTimer* updateTimer_;
-
-  // upower process.
-  QProcess* process_ = nullptr;
 
   // Right-click context menu.
   QMenu contextMenu_;

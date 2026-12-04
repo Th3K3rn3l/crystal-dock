@@ -787,6 +787,7 @@ void DockPanel::drawTooltip(QPainter& painter) {
 }
 
 void DockPanel::mouseMoveEvent(QMouseEvent* e) {
+  if (items_.empty()) { return; }
   const auto x = e->position().x();
   const auto y = e->position().y();
 
@@ -800,11 +801,18 @@ void DockPanel::mouseMoveEvent(QMouseEvent* e) {
   }
 
   if (isAnimationActive_) {
+    pointerLayoutCurrent_ = false;
     mouseX_ = x;
     mouseY_ = y;
     return;
   }
 
+  if (pointerLayoutCurrent_ && !isEntering_ && !isMinimized_
+      && (isHorizontal() ? int(x) == mouseX_ : int(y) == mouseY_)) {
+    mouseX_ = x;
+    mouseY_ = y;
+    return;
+  }
   updateLayout(x, y);
 }
 
@@ -1578,6 +1586,7 @@ void DockPanel::initClock() {
 }
 
 void DockPanel::initLayoutVars() {
+  pointerLayoutCurrent_ = false;
   const auto spacingMultiplier = isMetal2D() ? kSpacingMultiplierMetal2D : kSpacingMultiplier;
   itemSpacing_ = std::round(minSize_* spacingMultiplier * spacingFactor_);
   margin3D_ = static_cast<int>(minSize_ * 0.6);
@@ -1668,6 +1677,7 @@ QRect DockPanel::getMinimizedDockGeometry() {
 }
 
 void DockPanel::updateLayout() {
+  pointerLayoutCurrent_ = false;
   if (isLeaving_) {
     for (const auto& item : items_) {
       item->setAnimationStartAsCurrent();
@@ -1731,7 +1741,7 @@ void DockPanel::updateLayout() {
     if (intellihide()) { isHidden_ = intellihideShouldHide(); }
     update();
     // Here we have to wait a bit before setMask() to avoid visual artifacts.
-    QTimer::singleShot(500, [this]{ setMask(); });
+    QTimer::singleShot(500, this, [this]{ setMask(); });
   }
 }
 
@@ -1862,11 +1872,14 @@ void DockPanel::updateLayout(int x, int y, bool targetOnly) {
   mouseX_ = x;
   mouseY_ = y;
 
-  //resize(maxWidth_, maxHeight_);
-  WindowSystem::setLayer(this, LayerShellQt::Window::LayerTop);
+  pointerLayoutCurrent_ = true;
+  const bool wasMinimized = isMinimized_;
+  if (wasMinimized) {
+    WindowSystem::setLayer(this, LayerShellQt::Window::LayerTop);
+  }
   isMinimized_ = false;
   if (autoHide() || intellihide()) { isHidden_ = false; }
-  setMask();
+  if (wasMinimized) { setMask(); }
   updateActiveItem(x, y);
   update();
 }

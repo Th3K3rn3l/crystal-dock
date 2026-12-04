@@ -281,6 +281,7 @@ class DockPanel : public QWidget {
  private:
   DockItem* itemAtPosition(const QPoint& pos) const;
   void setFileDragTarget(DockItem* item);
+  bool pointerLayoutCurrent_ = false;
   QPointer<Program> fileDragProgram_;
   QPointer<Trash> fileDragTrash_;
   QTimer fileDragTimer_;

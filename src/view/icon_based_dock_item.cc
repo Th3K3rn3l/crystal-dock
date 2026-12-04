@@ -31,21 +31,19 @@ namespace crystaldock {
 IconBasedDockItem::IconBasedDockItem(DockPanel* parent, MultiDockModel* model, const QString& label,
                                      Qt::Orientation orientation, const QString& iconName,
                                      int minSize, int maxSize)
-    : DockItem(parent, model, label, orientation, minSize, maxSize),
-    icons_(maxSize - minSize + 1) {
+    : DockItem(parent, model, label, orientation, minSize, maxSize) {
   setIconName(iconName);
 }
 
 IconBasedDockItem::IconBasedDockItem(DockPanel* parent, MultiDockModel* model, const QString& label,
                                      Qt::Orientation orientation, const QPixmap& icon,
                                      int minSize, int maxSize)
-    : DockItem(parent, model, label, orientation, minSize, maxSize),
-    icons_(maxSize - minSize + 1) {
+    : DockItem(parent, model, label, orientation, minSize, maxSize) {
   setIcon(icon);
 }
 
 void IconBasedDockItem::draw(QPainter* painter) const {
-  const auto& icon = icons_[size_ - minSize_];
+  const auto& icon = getIcon(size_);
   if (!icon.isNull()) {
     painter->drawPixmap(left_, top_, icon);
   } else {  // Fall-back "icon".
@@ -56,7 +54,20 @@ void IconBasedDockItem::draw(QPainter* painter) const {
 }
 
 void IconBasedDockItem::setIcon(const QPixmap& icon) {
-  generateIcons(icon);
+  if (!icon.isNull()) {
+    source_ = icon.toImage();
+    sourceSize_ = source_.size();
+    scaledIcons_.clear();
+    scaledIcons_.setMaxCost(kCachedSizes);
+    // A full-resolution pager wallpaper can cost more than all its thumbnails.
+    const qint64 side = isHorizontal() ? sourceSize_.height() : sourceSize_.width();
+    const int count = maxSize_ - minSize_ + 1;
+    if (side * side > qint64(maxSize_) * maxSize_ * count) {
+      scaledIcons_.setMaxCost(count);
+      for (int size = minSize_; size <= maxSize_; ++size) { getIcon(size); }
+      source_ = QImage();
+    }
+  }
 }
 
 void IconBasedDockItem::setIconName(const QString& iconName,
@@ -71,29 +82,30 @@ void IconBasedDockItem::setIconName(const QString& iconName,
   }
 }
 
-const QPixmap& IconBasedDockItem::getIcon(int size) const {
-  if (size < minSize_) {
-    size = minSize_;
-  } else if (size > maxSize_) {
-    size = maxSize_;
-  }
-  return icons_[size - minSize_];
+QSize IconBasedDockItem::iconSize(int size) const {
+  if (sourceSize_.isEmpty()) { return QSize(size, size); }
+  size = qBound(minSize_, size, maxSize_);
+  const bool horizontal = orientation_ == Qt::Horizontal;
+  const auto ratio = qreal(size) / (horizontal ? sourceSize_.height() : sourceSize_.width());
+  const int other = qRound(ratio * (horizontal ? sourceSize_.width() : sourceSize_.height()));
+  // Qt returns a null image when the short side rounds to zero.
+  if (!other) { return QSize(size, size); }
+  return horizontal ? QSize(other, size) : QSize(size, other);
 }
 
-void IconBasedDockItem::generateIcons(const QPixmap& icon) {
-  QImage image = icon.toImage(); // Convert to QImage for fast scaling.
-  if (image.isNull()) {
-    return;
-  }
+const QPixmap& IconBasedDockItem::getIcon(int size) const {
+  static const QPixmap empty;
+  size = qBound(minSize_, size, maxSize_);
+  if (auto* cached = scaledIcons_.object(size)) { return *cached; }
 
-  for (int size = minSize_; size <= maxSize_; ++size) {
-    icons_[size - minSize_] = QPixmap::fromImage(
-        (orientation_ == Qt::Horizontal)
-            ? image.scaledToHeight(size, Qt::SmoothTransformation)
-            : image.scaledToWidth(size, Qt::SmoothTransformation));
-    //https://doc.qt.io/qt-6/highdpi.html
-    icons_[size - minSize_].setDevicePixelRatio(1.0f);
-  }
+  if (source_.isNull()) { return empty; }
+  auto scaled = orientation_ == Qt::Horizontal
+      ? source_.scaledToHeight(size, Qt::SmoothTransformation)
+      : source_.scaledToWidth(size, Qt::SmoothTransformation);
+  auto* pixmap = new QPixmap(QPixmap::fromImage(std::move(scaled)));
+  pixmap->setDevicePixelRatio(1.0);
+  scaledIcons_.insert(size, pixmap);
+  return *pixmap;
 }
 
 }  // namespace crystaldock

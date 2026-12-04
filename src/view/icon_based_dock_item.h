@@ -19,7 +19,8 @@
 #ifndef CRYSTALDOCK_ICON_BASED_DOCK_ITEM_H_
 #define CRYSTALDOCK_ICON_BASED_DOCK_ITEM_H_
 
-#include <vector>
+#include <QCache>
+#include <QImage>
 
 #include <QPainter>
 #include <QPixmap>
@@ -40,13 +41,11 @@ class IconBasedDockItem : public DockItem {
   virtual ~IconBasedDockItem() {}
 
   int getWidthForSize(int size) const override {
-    const auto& icon = getIcon(size);
-    return !icon.isNull() ? icon.width() : size;
+    return iconSize(size).width();
   }
 
   int getHeightForSize(int size) const override {
-    const auto& icon = getIcon(size);
-    return !icon.isNull() ? icon.height() : size;
+    return iconSize(size).height();
   }
 
   void draw(QPainter* painter) const override;
@@ -58,12 +57,14 @@ class IconBasedDockItem : public DockItem {
   QString getIconName() const { return iconName_; }
 
  protected:
-  std::vector<QPixmap> icons_;
-
   QString iconName_;
 
  private:
-  void generateIcons(const QPixmap& icon);
+  QSize iconSize(int size) const;
+  static constexpr int kCachedSizes = 6;
+  QSize sourceSize_;
+  QImage source_;
+  mutable QCache<int, QPixmap> scaledIcons_{kCachedSizes};
 
   friend class DockPanel;
 };
