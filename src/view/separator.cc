@@ -25,10 +25,10 @@ namespace crystaldock {
 constexpr float Separator::kWhRatio;
 
 Separator::Separator(DockPanel* parent, MultiDockModel* model, Qt::Orientation orientation,
-                     int minSize, int maxSize, bool isLauncherSeparator)
+                     int minSize, int maxSize, bool isLauncherSeparator, bool isTrashDivider)
     : IconlessDockItem(parent, model, "" /* label */, orientation, minSize, maxSize,
                        kWhRatio, /*reverseWhRatio=*/ true),
-    isLauncherSeparator_(isLauncherSeparator) {
+    isLauncherSeparator_(isLauncherSeparator), isTrashDivider_(isTrashDivider) {
   whRatio_ = 0.5;
 }
 
@@ -51,7 +51,9 @@ void Separator::draw(QPainter* painter) const {
   }
 
   if (parent_->isGlass()) {
-    // For Glass 2D/3D styles, do not draw anything.
+    if (isTrashDivider_) {
+      painter->fillRect(x, y, w, h, QColor(255, 255, 255, 110));
+    }
   } else if (parent_->isFlat2D()) {
     painter->fillRect(x, y, w, h, model_->backgroundColor2D().lighter());
   } else {  // Metal 2D.

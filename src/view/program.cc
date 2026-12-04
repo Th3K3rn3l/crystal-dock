@@ -310,11 +310,21 @@ bool Program::shouldBeRemoved() {
   }
 }
 
+void Program::showWindowForFileDrag() {
+  if (!tasks_.empty()) {
+    if (!active()) {
+      WindowSystem::activateWindow(tasks_.front().window);
+    }
+  } else if (pinned_ && isAppMenuEntry_ && !launching_ && !command_.trimmed().isEmpty()) {
+    launch();
+  }
+}
+
 void Program::launch() {
   launching_ = true;
   parent_->update();
   launch(command_);
-  QTimer::singleShot(kLaunchingAcknowledgementDurationMs,
+  QTimer::singleShot(kLaunchingAcknowledgementDurationMs, this,
                      [this] {
                        launching_ = false; parent_->update();
                      });

@@ -31,6 +31,7 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
 #include <QSize>
 #include <QString>
@@ -53,6 +54,8 @@
 namespace crystaldock {
 
 class MultiDockView;
+class Program;
+class Trash;
 
 // A dock panel. The user can have multiple dock panels at the same time.
 class DockPanel : public QWidget {
@@ -272,9 +275,17 @@ class DockPanel : public QWidget {
   virtual void leaveEvent(QEvent* e) override;
   virtual void dragEnterEvent(QDragEnterEvent* e) override;
   virtual void dragMoveEvent(QDragMoveEvent* e) override;
+  void dragLeaveEvent(QDragLeaveEvent* e) override;
   virtual void dropEvent(QDropEvent* e) override;
 
  private:
+  DockItem* itemAtPosition(const QPoint& pos) const;
+  void setFileDragTarget(DockItem* item);
+  QPointer<Program> fileDragProgram_;
+  QPointer<Trash> fileDragTrash_;
+  QTimer fileDragTimer_;
+  QPoint fileDragPosition_;
+
   // The space between the tooltip and the dock.
   static constexpr int kTooltipSpacing = 10;
 

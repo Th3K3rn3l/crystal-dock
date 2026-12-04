@@ -460,6 +460,14 @@ class MultiDockModel : public QObject {
     setAppearanceProperty(kTaskManagerCategory, kCurrentScreenTasksOnly, value);
   }
 
+  bool showWindowOnFileDrag() const {
+    return appearanceProperty(kTaskManagerCategory, kShowWindowOnFileDrag, true);
+  }
+
+  void setShowWindowOnFileDrag(bool value) {
+    setAppearanceProperty(kTaskManagerCategory, kShowWindowOnFileDrag, value);
+  }
+
   bool groupTasksByApplication() const {
     return appearanceProperty(kTaskManagerCategory, kGroupTasksByApplication,
                               kDefaultGroupTasksByApplication);
@@ -795,6 +803,7 @@ class MultiDockModel : public QObject {
   static constexpr char kTaskManagerCategory[] = "TaskManager";
   static constexpr char kCurrentDesktopTasksOnly[] = "currentDesktopTasksOnly";
   static constexpr char kCurrentScreenTasksOnly[] = "currentScreenTasksOnly";
+  static constexpr char kShowWindowOnFileDrag[] = "showWindowOnFileDrag";
   static constexpr char kGroupTasksByApplication[] = "groupTasksByApplication";
 
   static constexpr char kVolumeControlCategory[] = "VolumeControl";

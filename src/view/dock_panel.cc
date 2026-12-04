@@ -101,6 +101,14 @@ DockPanel::DockPanel(MultiDockView* parent, MultiDockModel* model, int dockId)
   setWindowFlag(Qt::FramelessWindowHint);
   setMouseTracking(true);
   setAcceptDrops(true);
+  fileDragTimer_.setSingleShot(true);
+  fileDragTimer_.setInterval(600);
+  connect(&fileDragTimer_, &QTimer::timeout, this, [this] {
+    if (fileDragProgram_ && itemAtPosition(fileDragPosition_) == fileDragProgram_.data()
+        && model_->showWindowOnFileDrag()) {
+      fileDragProgram_->showWindowForFileDrag();
+    }
+  });
 
   createMenu();
   loadDockConfig();
@@ -981,34 +989,60 @@ void DockPanel::leaveEvent(QEvent* e) {
   activeItem_ = -1;
 }
 
-void DockPanel::dragEnterEvent(QDragEnterEvent* e) {
-  if (e->mimeData()->hasUrls()) {
-    e->acceptProposedAction();
-    
-    for (const auto& item : items_) {
-      Trash* trash = dynamic_cast<Trash*>(item.get());
-      if (trash) {
-        trash->setAcceptDrops(true);
-      }
+DockItem* DockPanel::itemAtPosition(const QPoint& pos) const {
+  for (const auto& item : items_) {
+    if (QRect(item->left_, item->top_, item->getWidth(), item->getHeight()).contains(pos)) {
+      return item.get();
     }
+  }
+  return nullptr;
+}
+
+void DockPanel::setFileDragTarget(DockItem* item) {
+  auto* trash = dynamic_cast<Trash*>(item);
+  if (fileDragTrash_ != trash) {
+    if (fileDragTrash_) { fileDragTrash_->setAcceptDrops(false); }
+    fileDragTrash_ = trash;
+    if (trash) { trash->setAcceptDrops(true); }
+  }
+
+  auto* program = model_->showWindowOnFileDrag() ? dynamic_cast<Program*>(item) : nullptr;
+  if (program != fileDragProgram_) {
+    fileDragTimer_.stop();
+    fileDragProgram_ = program;
+    if (program) { fileDragTimer_.start(); }
+  }
+}
+
+void DockPanel::dragEnterEvent(QDragEnterEvent* e) {
+  const auto urls = e->mimeData()->urls();
+  if (ranges::any_of(urls, &QUrl::isLocalFile)) {
+    fileDragPosition_ = e->position().toPoint();
+    setFileDragTarget(itemAtPosition(fileDragPosition_));
+    e->acceptProposedAction();
   }
 }
 
 void DockPanel::dragMoveEvent(QDragMoveEvent* e) {
-  if (e->mimeData()->hasUrls()) {
+  fileDragPosition_ = e->position().toPoint();
+  setFileDragTarget(itemAtPosition(fileDragPosition_));
+  if (fileDragTrash_) {
     e->acceptProposedAction();
+  } else {
+    e->ignore();
   }
 }
 
+void DockPanel::dragLeaveEvent(QDragLeaveEvent* e) {
+  setFileDragTarget(nullptr);
+  e->accept();
+}
+
 void DockPanel::dropEvent(QDropEvent* e) {
-  for (const auto& item : items_) {
-    Trash* trash = dynamic_cast<Trash*>(item.get());
-    if (trash) {
-      trash->setAcceptDrops(false);
-      trash->dropEvent(e);
-      return;
-    }
-  }
+  auto* trash = dynamic_cast<Trash*>(itemAtPosition(e->position().toPoint()));
+  setFileDragTarget(nullptr);
+  e->ignore();
+  if (trash) { trash->dropEvent(e); }
 }
 
 void DockPanel::initUi() {
@@ -1302,7 +1336,7 @@ void DockPanel::initLaunchers() {
       items_.push_back(std::make_unique<Program>(
           this, model_, launcherConfig.appId, launcherConfig.name, orientation_,
           icon, minSize_, maxSize_, launcherConfig.command,
-          model_->isAppMenuEntry(launcherConfig.appId.toStdString()), /*pinned=*/true));
+          model_->isAppMenuEntry(launcherConfig.appId.toLower().toStdString()), /*pinned=*/true));
     }
   }
 }
@@ -1491,6 +1525,11 @@ bool DockPanel::hasTask(void* window) {
 
 void DockPanel::initTrash() {
   if (showTrash_) {
+    if (!items_.empty() || showTaskManager()) {
+      items_.push_back(std::make_unique<Separator>(
+          this, model_, orientation_, minSize_, maxSize_,
+          /*isLauncherSeparator=*/false, /*isTrashDivider=*/true));
+    }
     items_.push_back(std::make_unique<Trash>(
         this, model_, orientation_, minSize_, maxSize_));
   }

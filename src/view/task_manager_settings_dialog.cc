@@ -37,8 +37,9 @@ TaskManagerSettingsDialog::TaskManagerSettingsDialog(QWidget* parent, MultiDockM
   ui->showCurrentScreenOnly->setVisible(!isSingleScreen_);
   if (isSingleScreen_) {
     ui->groupTasksByApplication->move(40, 130);
-    ui->buttonBox->move(40, 200);
-    resize(600, 270);
+    ui->showWindowOnFileDrag->move(40, 180);
+    ui->buttonBox->move(40, 250);
+    resize(600, 320);
   }
   connect(ui->buttonBox, SIGNAL(clicked(QAbstractButton*)),
       this, SLOT(buttonClicked(QAbstractButton*)));
@@ -67,6 +68,7 @@ void TaskManagerSettingsDialog::loadData() {
   if (!isSingleScreen_) {
     ui->showCurrentScreenOnly->setChecked(model_->currentScreenTasksOnly());
   }
+  ui->showWindowOnFileDrag->setChecked(model_->showWindowOnFileDrag());
   ui->groupTasksByApplication->setChecked(model_->groupTasksByApplication());
 }
 
@@ -75,6 +77,7 @@ void TaskManagerSettingsDialog::saveData() {
   if (!isSingleScreen_) {
     model_->setCurrentScreenTasksOnly(ui->showCurrentScreenOnly->isChecked());
   }
+  model_->setShowWindowOnFileDrag(ui->showWindowOnFileDrag->isChecked());
   model_->setGroupTasksByApplication(ui->groupTasksByApplication->isChecked());
   model_->saveAppearanceConfig();
 }

@@ -29,7 +29,7 @@ class Separator : public QObject, public IconlessDockItem {
 
  public:
   Separator(DockPanel* parent, MultiDockModel* model, Qt::Orientation orientation,
-        int minSize, int maxSize, bool isLauncherSeparator);
+        int minSize, int maxSize, bool isLauncherSeparator, bool isTrashDivider = false);
   virtual ~Separator() = default;
 
   void draw(QPainter* painter) const override;
@@ -48,6 +48,7 @@ class Separator : public QObject, public IconlessDockItem {
   // A Launcher Separator will push task icons, that do not belong to pinned
   // applications, behind it.
   bool isLauncherSeparator_ = false;
+  bool isTrashDivider_;
 };
 
 }  // namespace crystaldock
